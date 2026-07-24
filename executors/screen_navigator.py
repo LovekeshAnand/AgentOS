@@ -200,6 +200,8 @@ class ScreenNavigator(ABC):
                 await asyncio.sleep(0.3)
                 continue
 
+            data = self._normalize_action(data, target_app)
+
             # ── Check if goal reached ─────────────────────────────────────
             if data.get("reached"):
                 # Validate: don't accept "reached" if we're still in wrong app
@@ -232,7 +234,7 @@ class ScreenNavigator(ABC):
                     screenshot_path, target, list(action_history), NAVIGATOR_STUCK_PROMPT
                 )
                 if unstuck:
-                    data = unstuck
+                    data = self._normalize_action(unstuck, target_app)
                     action = data.get("action", "tap")
                     reason = data.get("reason", "senior LLM suggestion")
                     print(f"[Navigator] Senior LLM says: {action} — {reason}")
@@ -391,6 +393,28 @@ class ScreenNavigator(ABC):
                 return json.loads(cleaned)
             except Exception:
                 return None
+
+    def _normalize_action(self, data: dict, target_app: str = None) -> dict:
+        """Normalize minor casing/format errors from local vision models."""
+        action = str(data.get("action", "tap")).strip().lower()
+        action = re.sub(r"[\s-]+", "_", action)
+        aliases = {
+            "doubleclick": "double_click",
+            "double_tap": "double_click",
+            "rightclick": "right_click",
+            "scrollup": "scroll_up",
+            "scrolldown": "scroll_down",
+            "focuswindow": "focus_app",
+        }
+        action = aliases.get(action, action)
+
+        # Some models append a grid coordinate to focus_app, e.g. focus_11.
+        if action.startswith("focus_") and action != "focus_app":
+            data.setdefault("app", target_app or "chrome")
+            action = "focus_app"
+
+        data["action"] = action
+        return data
 
     def _right_click(self, x: int, y: int):
         """Right-click — override in platform navigator if supported."""

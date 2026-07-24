@@ -281,8 +281,15 @@ class Planner:
         q = prompt
         for verb in self._QUERY_STRIP_VERBS:
             q = re.sub(rf"^{re.escape(verb)}\s+", "", q, flags=re.IGNORECASE)
+        q = re.sub(
+            r"^(?:(?:and|then)\s+)?(?:play|watch|listen to)\s+",
+            "",
+            q,
+            flags=re.IGNORECASE,
+        )
         if strip_platform:
             q = re.sub(re.escape(strip_platform), "", q, flags=re.IGNORECASE)
+        q = re.sub(r"^(?:and|then)\s+", "", q, flags=re.IGNORECASE)
         # Strip trailing/embedded platform noise
         for noise in ["song", "music", "video", "on youtube", "from youtube",
                       "on spotify", "on amazon", "on flipkart", "on google",

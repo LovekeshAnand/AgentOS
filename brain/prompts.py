@@ -200,6 +200,8 @@ CRITICAL RULES:
 3. NEVER declare success based on what happened in a terminal or editor — only based on what is visible in the browser/target app.
 
 What is the SINGLE best next action to make progress toward the goal?
+Use only the exact action names listed below. Never invent or append numbers
+to an action name (for example, use "focus_app", never "focus_11").
 
 Return ONLY this JSON (no extra text):
 {{"reached": false, "action": "tap", "grid_row": 3, "grid_col": 5, "reason": "Clicking search bar"}}
