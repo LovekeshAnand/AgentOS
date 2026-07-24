@@ -1,0 +1,59 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments and local tooling
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+config.local.yaml
+credentials/*.json
+secrets/*.json
+tmp/local_vault.json
+
+# Runtime state and generated data
+*.db
+*.sqlite
+*.sqlite3
+*.log
+tmp/
+!tmp/.gitkeep
+agentos_audit.log
+
+# Local model weights and binaries
+*.gguf
+*.ggml
+core/bin/
+core/lib/
+
+# Screenshots and generated media
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.mp3
+*.wav
+
+# Operating-system/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Build/distribution output
+build/
+dist/
+*.egg-info/

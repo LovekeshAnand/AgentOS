@@ -1,0 +1,49 @@
+# AgentOS System Configuration (Local-First, Intent-Based Operating Layer)
+
+# Epsilon Brain Settings (All model binaries and GGUFs stored on D: drive)
+llama_server_bin: "d:/AgentOS/core/bin/llama-server"
+models:
+  fast:
+    path: "d:/AgentOS/core/models/fast/model.gguf"
+    gpu_layers: 99
+    context_len: 2048
+  balanced:
+    path: "d:/AgentOS/core/models/balanced/model.gguf"
+    gpu_layers: 16
+    context_len: 4096
+  deep:
+    path: "d:/AgentOS/core/models/deep/model.gguf"
+    gpu_layers: 0  # CPU execution for Deep
+    context_len: 4096
+
+# Server settings for local Epsilon wrapper
+server_host: "localhost"
+server_port: 8085
+cpu_threads: 4
+idle_timeout: 300
+
+# Local Vision Settings (Ollama + a local multimodal model)
+local_vision:
+  enabled: true
+  base_url: "http://127.0.0.1:11434"
+  model: "llava:latest"
+  allow_cloud_fallback: false
+
+# Optional OpenRouter Vision fallback (never used unless enabled above)
+openrouter:
+  api_key: ""
+  vision_model: "openrouter/free"
+  fallback_models:
+    - "nvidia/nemotron-nano-12b-v2-vl:free"
+  base_url: "https://openrouter.ai/api/v1"
+
+# Memory Engine (SQLite + vector embeddings stored on D: drive)
+db_path: "d:/AgentOS/memory.db"
+embedding_model: "all-MiniLM-L6-v2"
+
+# ADB Settings (Platform tools on D: drive)
+adb_path: "d:/platform-tools/adb.exe"
+
+# Workspace & Log Outputs (D: drive)
+workspace_dir: "d:/AgentOS"
+log_path: "d:/AgentOS/agentos_audit.log"

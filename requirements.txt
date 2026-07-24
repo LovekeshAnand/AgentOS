@@ -1,0 +1,17 @@
+# AgentOS core dependencies
+pyyaml>=6.0
+httpx>=0.27
+sentence-transformers>=2.2
+sqlite-vec>=0.1
+
+# Windows desktop automation
+pyautogui>=0.9.54
+pygetwindow>=0.0.9
+pyperclip>=1.8
+pillow>=10.0
+aiohttp>=3.9
+psutil>=5.9
+pywin32>=306
+
+# Android (optional)
+# adb via platform-tools on D: drive
