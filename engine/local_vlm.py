@@ -43,14 +43,14 @@ class LocalVLM:
         self._last_check = time.time()
 
         try:
-            session = await self._get_session()
-            async with session.get(f"{self.base_url}/api/tags", timeout=5) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    models = [m["name"] for m in data.get("models", [])]
-                    self._is_available = self.model.lower() in [m.lower() for m in models]
-                    logging.info(f"Ollama availability: {self._is_available}, models: {models}")
-                    return self._is_available
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{self.base_url}/api/tags", timeout=5) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        models = [m["name"] for m in data.get("models", [])]
+                        self._is_available = self.model.lower() in [m.lower() for m in models]
+                        logging.info(f"Ollama availability: {self._is_available}, models: {models}")
+                        return self._is_available
         except Exception as e:
             logging.warning(f"Ollama not available: {e}")
             self._is_available = False
@@ -73,8 +73,6 @@ class LocalVLM:
             img_base64 = base64.b64encode(f.read()).decode("utf-8")
 
         try:
-            session = await self._get_session()
-
             payload = {
                 "model": self.model,
                 "prompt": prompt,
@@ -83,26 +81,27 @@ class LocalVLM:
                 "options": {"temperature": 0.1}
             }
 
-            async with session.post(
-                f"{self.base_url}/api/generate",
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=30)
-            ) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    response_text = data.get("response", "")
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    f"{self.base_url}/api/generate",
+                    json=payload,
+                    timeout=aiohttp.ClientTimeout(total=30)
+                ) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        response_text = data.get("response", "")
 
-                    elements = self._parse_ui_elements(response_text)
+                        elements = self._parse_ui_elements(response_text)
 
-                    return VLMResponse(
-                        text=response_text,
-                        elements=elements,
-                        latency_ms=(time.time() - start) * 1000,
-                        source="ollama"
-                    )
-                else:
-                    error_text = await resp.text()
-                    logging.error(f"Ollama error: {resp.status} - {error_text}")
+                        return VLMResponse(
+                            text=response_text,
+                            elements=elements,
+                            latency_ms=(time.time() - start) * 1000,
+                            source="ollama"
+                        )
+                    else:
+                        error_text = await resp.text()
+                        logging.error(f"Ollama error: {resp.status} - {error_text}")
 
         except asyncio.TimeoutError:
             logging.error("Ollama request timed out")

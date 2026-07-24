@@ -37,7 +37,8 @@ AgentOS currently contains components for:
 - Windows application launch, keyboard input, mouse input, screenshots, and
   browser automation.
 - Android automation through ADB, XML UI parsing, and visual fallback.
-- Screenshot analysis and coordinate grounding through a local Ollama VLM.
+- Screenshot analysis and coordinate grounding through an Epsilon-served local
+  multimodal GGUF.
 - OpenCV-based UI detection and adaptive element detection.
 - SQLite episodic memory with sentence-transformer embeddings.
 - Credential storage through Windows Credential Manager with a local fallback.
@@ -66,8 +67,8 @@ flowchart TD
     Manager --> Balanced[Balanced GGUF]
     Manager --> Deep[Deep GGUF]
 
-    Vision --> LocalVLM[engine/local_vlm.py]
-    LocalVLM --> Ollama[Ollama local VLM]
+    Vision --> EpsilonVision[Epsilon vision endpoint]
+    EpsilonVision --> LlamaVision[llama-server + multimodal GGUF]
     Vision -. optional .-> OpenRouter[OpenRouter vision API]
 
     Planner --> Graph[Task graph]
@@ -176,7 +177,7 @@ flowchart LR
 
     Analyze --> Vision[VisionClient]
     Coords --> Vision
-    Vision --> Local[Ollama local VLM]
+    Vision --> Local[Epsilon llama-server vision endpoint]
 ```
 
 ### Epsilon files
@@ -236,8 +237,8 @@ flowchart TD
     Shot[Screenshot path] --> VC[VisionClient]
     VC --> Overlay[10x10 labeled grid overlay]
     Overlay --> Availability{Local VLM available?}
-    Availability -->|Yes| Ollama[Ollama + configured VLM]
-    Ollama --> Response[Text or JSON response]
+    Availability -->|Yes| Epsilon[Epsilon llama-server + multimodal GGUF]
+    Epsilon --> Response[Text or JSON response]
     Availability -->|No| Cloud{allow_cloud_fallback?}
     Cloud -->|No| Failure[Explicit vision failure]
     Cloud -->|Yes| OR[OpenRouter model chain]
@@ -245,19 +246,22 @@ flowchart TD
     Response --> Navigator[Navigator executes validated action]
 ```
 
-### Local vision
+### Epsilon vision
 
-`engine/local_vlm.py` talks to Ollama's local HTTP API. It sends the screenshot
-as base64 image data and supports:
+`brain/vision.py` talks directly to Epsilon's local `llama-server` OpenAI-
+compatible endpoint. It sends the screenshot as base64 image data and
+supports:
 
 - General screenshot descriptions.
 - UI element detection.
 - Coordinate lookup for an element description.
 - Basic parsing of JSON UI-element responses.
-- Adaptive OpenCV button and input detection.
+- Adaptive OpenCV button and input detection for non-LLM fast paths.
 
-The default model is `llava:latest`, but any installed Ollama vision model can
-be selected in `config.yaml`.
+The configured Epsilon model must be multimodal. Depending on the model, this
+requires both a vision-capable GGUF and a matching `mmproj` projector file.
+The model manager passes `--mmproj` to `llama-server` when
+`models.fast.mmproj_path` is configured.
 
 ### Why OpenRouter was disabled by default
 
@@ -266,14 +270,14 @@ The previous implementation called `openrouter/free` and then
 return HTTP 429 responses. Repeated rate limits caused the navigator to exhaust
 its step budget. The current behavior is safer:
 
-- Local Ollama is attempted first.
+- Epsilon's local vision endpoint is attempted first.
 - Cloud fallback is disabled by default.
 - Cloud fallback requires `local_vision.allow_cloud_fallback: true`.
 - The API key is read from `OPENROUTER_API_KEY`, not committed to YAML.
 - All-provider failure returns `found: false` or an explicit error action.
 
-Local VLM inference may still use GPU memory. To reduce GPU pressure, select a
-smaller quantized model, configure CPU execution in Ollama, reduce concurrent
+Local Epsilon vision inference may use GPU memory. To reduce GPU pressure, use
+a smaller quantized multimodal model, reduce `gpu_layers`, reduce concurrent
 requests, and avoid running Epsilon's heavier tier at the same time.
 
 ## Planning and task graphs
@@ -376,17 +380,15 @@ The repository `.gitignore` is intentionally configured to exclude them.
 From a fresh Windows checkout:
 
 ```powershell
-python initialize.py --install-ollama
+python initialize.py
 ```
 
 The initializer:
 
 1. Creates runtime directories.
 2. Installs Python packages from `requirements.txt`.
-3. Checks for Ollama.
-4. Optionally installs Ollama using `winget`.
-5. Pulls the configured local vision model.
-6. Checks whether the excluded Epsilon binary and GGUF assets exist.
+3. Checks whether the excluded Epsilon binary and GGUF assets exist.
+4. Checks whether the configured Epsilon multimodal projector exists.
 
 The script does not invent or download private Epsilon GGUF files. Supply those
 large artifacts separately at the paths reported by the script:
@@ -402,7 +404,6 @@ core/models/deep/model.gguf
 
 ```powershell
 python -m pip install -r requirements.txt
-ollama pull llava:latest
 ```
 
 Install platform prerequisites as needed:
@@ -423,6 +424,7 @@ llama_server_bin: "d:/AgentOS/core/bin/llama-server"
 models:
   fast:
     path: "d:/AgentOS/core/models/fast/model.gguf"
+    mmproj_path: "d:/AgentOS/core/models/vision/mmproj-model-f16.gguf"
     gpu_layers: 99
     context_len: 2048
 server_host: "localhost"
@@ -439,10 +441,16 @@ Change paths for another checkout or machine. The current file uses absolute
 ```yaml
 local_vision:
   enabled: true
-  base_url: "http://127.0.0.1:11434"
-  model: "llava:latest"
+  provider: "epsilon"
+  base_url: "http://127.0.0.1:8088/v1"
+  model: "agentos-vision"
   allow_cloud_fallback: false
 ```
+
+If the vision model needs a projector, set `models.fast.mmproj_path` to the
+matching file. If the selected GGUF contains vision support without a separate
+projector, leave it empty. A normal text-only GGUF cannot process the image
+payload even though Epsilon itself is running.
 
 To explicitly enable OpenRouter fallback:
 
@@ -491,7 +499,8 @@ python main.py "Open Chrome and search for local restaurants"
 
 The first command starts the local model manager during the Epsilon FastAPI
 lifespan. The second command sends planning and execution requests to the
-local services. Keep Ollama running for screenshot-based tasks.
+local services. The Epsilon fast tier must be loaded with the multimodal model
+when screenshot-based tasks are used.
 
 ## Testing and validation
 
@@ -525,18 +534,18 @@ approval. Run only the tests appropriate for the machine being configured.
 
 ## Troubleshooting
 
-### Local vision is unavailable
+### Epsilon vision is unavailable
 
 ```powershell
-ollama list
-Invoke-WebRequest http://127.0.0.1:11434/api/tags
+Invoke-WebRequest http://127.0.0.1:8085/status
+Invoke-WebRequest http://127.0.0.1:8088/health
 ```
 
-Confirm that the configured model name exactly matches `ollama list` and that
-Ollama is running. The expected successful log is:
+Confirm that Epsilon is running a multimodal GGUF and that its `mmproj_path`
+exists. The expected successful log is:
 
 ```text
-[Vision] Local model llava:latest returned a response
+[Vision] Epsilon local model agentos-vision returned a response
 ```
 
 ### Epsilon does not start
@@ -560,7 +569,7 @@ target application exposes structured UI metadata.
 
 ## Security and privacy
 
-- Screenshots are sent to Ollama locally by default.
+- Screenshots are sent to Epsilon's local `llama-server` by default.
 - OpenRouter is disabled unless explicitly enabled.
 - API keys belong in environment variables or the OS credential vault.
 - Databases, logs, screenshots, model weights, and local vault files are

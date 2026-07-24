@@ -2,8 +2,8 @@
 brain/vision.py
 ===============
 Vision client for screenshot analysis and coordinate mapping.
-Uses a local multimodal model first (through Ollama by default). OpenRouter is
-an optional, explicitly enabled fallback for machines without a local VLM.
+Uses the local Epsilon llama-server multimodal endpoint by default. OpenRouter
+is an optional, explicitly enabled fallback for machines without local vision.
 """
 
 import os
@@ -42,11 +42,12 @@ class VisionClient:
         or_config = config.get("openrouter", config)
         local_config = config.get("local_vision", {})
         self.local_enabled = local_config.get("enabled", True)
-        self.local_url = local_config.get("base_url", "http://127.0.0.1:11434")
-        self.local_model = local_config.get("model", "llava:latest")
+        self.local_provider = local_config.get("provider", "epsilon").lower()
+        self.local_url = local_config.get("base_url", "http://127.0.0.1:8088/v1")
+        self.local_model = local_config.get("model", "agentos-vision")
         self.allow_cloud_fallback = local_config.get("allow_cloud_fallback", False)
         self.local_vlm = None
-        if self.local_enabled and LocalVLM:
+        if self.local_enabled and self.local_provider == "ollama" and LocalVLM:
             self.local_vlm = LocalVLM(
                 base_url=self.local_url,
                 model=self.local_model,
@@ -61,6 +62,8 @@ class VisionClient:
 
     async def _analyze_local(self, image_path: str, instruction: str):
         """Analyze an image with the configured local multimodal model."""
+        if self.local_provider == "epsilon":
+            return await self._call_epsilon_vision(image_path, instruction)
         if not self.local_vlm:
             return None
         if not await self.local_vlm.check_availability():
@@ -70,6 +73,53 @@ class VisionClient:
             print(f"[Vision] Local model {self.local_model} returned a response")
             return result.text
         return None
+
+    async def _call_epsilon_vision(self, image_path: str, instruction: str) -> str:
+        """Call Epsilon's local llama-server OpenAI-compatible vision endpoint."""
+        image_b64 = self._encode_image(image_path)
+        ext = Path(image_path).suffix.lower()
+        media_type = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+        }.get(ext, "image/png")
+        payload = {
+            "model": self.local_model,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {
+                        "url": f"data:{media_type};base64,{image_b64}"
+                    }},
+                    {"type": "text", "text": instruction},
+                ],
+            }],
+            "max_tokens": 512,
+            "temperature": 0.1,
+        }
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                f"{self.local_url.rstrip('/')}/chat/completions",
+                json=payload,
+            )
+            if response.status_code != 200:
+                detail = response.text[:500]
+                raise RuntimeError(
+                    f"Epsilon vision endpoint returned HTTP {response.status_code}: {detail}. "
+                    "Check that Epsilon is running a multimodal GGUF with its mmproj file."
+                )
+            data = response.json()
+            choices = data.get("choices", [])
+            if not choices:
+                raise RuntimeError("Epsilon vision returned no choices")
+            result = choices[0].get("message", {}).get("content", "")
+            if not result:
+                raise RuntimeError(
+                    "Epsilon returned an empty vision response; the loaded GGUF may be text-only"
+                )
+            print(f"[Vision] Epsilon local model {self.local_model} returned a response")
+            return result
 
     def _resolve_api_key(self) -> str:
         """Resolve API key - check if it's a credential reference or direct value."""
@@ -257,7 +307,10 @@ class VisionClient:
         if not self.allow_cloud_fallback:
             return json.dumps({
                 "action": "error",
-                "reason": "Local vision model unavailable and cloud fallback is disabled",
+                "reason": (
+                    "Epsilon local vision unavailable. Start Epsilon with a multimodal GGUF "
+                    "and mmproj file; cloud fallback is disabled"
+                ),
                 "reached": False,
             })
 
@@ -288,20 +341,30 @@ class VisionClient:
         """
         width, height = self._get_image_size(image_path)
 
-        # 1. Stable semantic shortcuts for common controls.
-        desc_l = element_description.lower()
-        if any(k in desc_l for k in ["first result", "search result", "play", "video", "item"]):
-            print(f"[Vision Local] Found search result item at (450, 320)")
-            return {"found": True, "x": 450, "y": 320, "confidence": 0.9, "element": "local_search_result"}
-        elif any(k in desc_l for k in ["search", "search bar", "search input"]):
-            print(f"[Vision Local] Found search bar at (288, 162)")
-            return {"found": True, "x": 288, "y": 162, "confidence": 0.9, "element": "local_search_bar"}
-        elif any(k in desc_l for k in ["message", "text field", "chat"]):
-            print(f"[Vision Local] Found text field at (600, 950)")
-            return {"found": True, "x": 600, "y": 950, "confidence": 0.9, "element": "local_message_box"}
-
-        # 2. Local multimodal grounding.
-        if self.local_vlm:
+        # Local multimodal grounding through Epsilon.
+        if self.local_provider == "epsilon":
+            try:
+                instruction = (
+                    f'Find the UI element "{element_description}". Return ONLY JSON: '
+                    '{"found": true, "x": 0, "y": 0, "confidence": 0.0, "element": "..."}. '
+                    "Coordinates must be pixels in the original screenshot. Return found false if absent."
+                )
+                result = await self._call_epsilon_vision(image_path, instruction)
+                json_text = result.strip().replace("```json", "").replace("```", "").strip()
+                data = json.loads(json_text)
+                if data.get("found"):
+                    px = int(data.get("x", width // 2))
+                    py = min(int(data.get("y", height // 2)), height - 85)
+                    return {
+                        "found": True,
+                        "x": px,
+                        "y": py,
+                        "confidence": data.get("confidence", 0.8),
+                        "element": data.get("element", element_description),
+                    }
+            except Exception as e:
+                print(f"[Vision] Epsilon coordinate detection failed: {e}")
+        elif self.local_vlm:
             try:
                 if await self.local_vlm.check_availability():
                     local_result = await self.local_vlm.find_element(image_path, element_description)

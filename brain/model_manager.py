@@ -247,6 +247,7 @@ class TieredModelManager:
         path = cfg.get("path", "")
         ngl  = cfg.get("gpu_layers", 0)
         ctx  = cfg.get("context_len", 2048)
+        mmproj = cfg.get("mmproj_path", "")
         port = TIER_PORTS[tier]
 
         # ── VRAM SAFETY CHECK ─────────────────────────────────────────────────
@@ -284,6 +285,8 @@ class TieredModelManager:
             "--flash-attn",
             "--log-disable",
         ]
+        if mmproj:
+            cmd.extend(["--mmproj", to_wsl_path(mmproj)])
 
         # Library path for self-contained AgentOS build
         lib_path = to_wsl_path("d:/AgentOS/core/lib")

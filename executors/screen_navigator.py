@@ -219,6 +219,10 @@ class ScreenNavigator(ABC):
             reason = data.get("reason", "")
             print(f"[Navigator] Step {step_num+1}: {action} — {reason}")
 
+            if action == "error":
+                print(f"[Navigator] Vision provider unavailable: {reason}")
+                return False
+
             # ── Stuck detection ───────────────────────────────────────────
             fingerprint = self._action_fingerprint(data)
             recent_fingerprints.append(fingerprint)
@@ -331,6 +335,10 @@ class ScreenNavigator(ABC):
         When stuck, call OpenRouter vision with the senior engineer prompt.
         Uses the vision model (already has screenshot access) to get unstuck.
         """
+        if not getattr(self.vision, "allow_cloud_fallback", False):
+            print("[Navigator] Skipping senior cloud escalation because cloud fallback is disabled")
+            return None
+
         try:
             history_str = json.dumps(history[-6:], indent=2)
             instruction = stuck_prompt_template.format(
