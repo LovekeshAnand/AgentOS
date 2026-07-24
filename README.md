@@ -160,11 +160,11 @@ described in [Vision subsystem](#vision-subsystem).
 
 ```mermaid
 flowchart LR
-    Client[main.py / EpsilonClient] --> API[FastAPI on 127.0.0.1:8085]
-    API --> Generate[/generate]
-    API --> Status[/status]
-    API --> Analyze[/vision/analyze]
-    API --> Coords[/vision/coords]
+    Client["main.py / EpsilonClient"] --> API["FastAPI on 127.0.0.1:8085"]
+    API --> Generate["/generate"]
+    API --> Status["/status"]
+    API --> Analyze["/vision/analyze"]
+    API --> Coords["/vision/coords"]
 
     Generate --> Manager[TieredModelManager]
     Manager --> Guard[VRAM guard + task lock]
